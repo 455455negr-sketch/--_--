@@ -1,0 +1,1182 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#101230">
+<meta name="apple-mobile-web-app-title" content="Падший Ангел">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<title>Падший Ангел: Путь Искупления</title>
+<style>
+  html,body{margin:0;padding:0;background:#000;height:100%;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
+  #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#000}
+  canvas{image-rendering:pixelated;image-rendering:crisp-edges;background:#000}
+  #controls{position:fixed;bottom:0;left:0;right:0;display:flex;justify-content:space-between;padding:10px 14px calc(10px + env(safe-area-inset-bottom));pointer-events:none;z-index:10}
+  .pad{display:flex;gap:12px;pointer-events:auto}
+  .btn{width:64px;height:64px;border-radius:50%;background:rgba(255,255,255,.12);border:2px solid rgba(255,255,255,.35);
+       color:#fff;font-size:26px;display:flex;align-items:center;justify-content:center;
+       -webkit-tap-highlight-color:transparent;backdrop-filter:blur(2px)}
+  .btn:active,.btn.on{background:rgba(255,255,255,.4)}
+  #atk{background:rgba(255,80,60,.25);border-color:rgba(255,120,90,.5)}
+  #atk:active{background:rgba(255,120,90,.6)}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="cv"></canvas></div>
+<div id="controls">
+  <div class="pad"><div class="btn" id="bl">◀</div><div class="btn" id="br">▶</div></div>
+  <div class="pad"><div class="btn" id="bj">▲</div><div class="btn" id="atk">✦</div></div>
+</div>
+<script>
+"use strict";
+/* ================= ПАДШИЙ АНГЕЛ: ПУТЬ ИСКУПЛЕНИЯ ================= */
+const W=960,H=540;
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+ctx.imageSmoothingEnabled=false;
+function fit(){
+  const r=Math.min(innerWidth/W,innerHeight/H);
+  cv.style.width=(W*r)+'px';cv.style.height=(H*r)+'px';
+}
+addEventListener('resize',fit);fit();
+/* ------- звук ------- */
+let AC=null;
+function snd(f,d,type,vol,slide){
+  try{
+    if(!AC)AC=new (window.AudioContext||window.webkitAudioContext)();
+    const o=AC.createOscillator(),g=AC.createGain();
+    o.type=type||'square';o.frequency.value=f;
+    if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,slide),AC.currentTime+d);
+    g.gain.value=vol||.08;g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d);
+    o.connect(g);g.connect(AC.destination);o.start();o.stop(AC.currentTime+d);
+  }catch(e){}
+}
+const S_JUMP=()=>snd(300,.12,'square',.05,600);
+const S_SHOOT=()=>snd(700,.1,'sawtooth',.04,200);
+const S_HIT=()=>snd(150,.15,'sawtooth',.06,60);
+const S_KILL=()=>{snd(500,.15,'square',.05,100);snd(750,.2,'triangle',.04,200);};
+const S_HURT=()=>snd(120,.25,'square',.08,50);
+const S_DLG=()=>snd(880,.03,'square',.02);
+const S_BOOM=()=>snd(80,.6,'sawtooth',.12,30);
+/* ------- пиксель-арт спрайты ------- */
+function mkSprite(rows,pal){
+  const w=rows[0].length,h=rows.length;
+  const c=document.createElement('canvas');c.width=w;c.height=h;
+  const x=c.getContext('2d');
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+    const ch=rows[j][i];if(ch==='.')continue;
+    x.fillStyle=pal[ch]||'#f0f';x.fillRect(i,j,1,1);
+  }
+  return c;
+}
+const NICK_P={o:'#ffd75e',h:'#e8b45a',f:'#ffd9b0',e:'#31314d',r:'#f2f1f5',s:'#c53b4e',b:'#6b4a2f',w:'#ffffff',W:'#cfd3e8'};
+const NICK_BODY=[
+"..hhffffhh..",
+"..hfeffefh..",
+"...ffffff...",
+"...ffffff...",
+"..rrrrrrrr..",
+".rrrrrrrrrr.",
+".rrsrrrrsrr.",
+".rrrrrrrrrr.",
+"..rrrrrrrr..",
+"..rrrrrrrr.."];
+const NICK_A=mkSprite([
+"....oooo....",
+"...hhhhhh...",
+...NICK_BODY,
+"..rr....rr..",
+"..rr....rr..",
+"..bb....bb..",
+"..bb....bb.."],NICK_P);
+const NICK_B=mkSprite([
+"....oooo....",
+"...hhhhhh...",
+...NICK_BODY,
+"...rr..rr...",
+"...rr..rr...",
+"...bb..bb...",
+"...bb..bb..."],NICK_P);
+const NICK_JUMP=mkSprite([
+"....oooo....",
+"...hhhhhh...",
+...NICK_BODY,
+"..rrr...rr..",
+"..bb.....rr.",
+"........bb..",
+"........bb.."],NICK_P);
+const NICK_WING=mkSprite([
+"...ww....ww...",
+".wwwww..wwwww.",
+"wwwwwww.wwwwww",
+"wwwwww...wwwww",
+".wwww.....www.",
+"..ww.......ww."],{w:'#ffffff','.':'#000'});
+const YUNA_P={b:'#8a5a33',B:'#6d4425',f:'#ffd9b0',e:'#3a2a4a',d:'#4a7ec9',D:'#3a63a0',s:'#ffd9b0',w:'#e8e6f0'};
+const YUNA_A=mkSprite([
+"...bbbbbb...",
+"..bbbbbbbb..",
+"..bbffffbb..",
+"..bfeffefb..",
+"...ffffff...",
+"..ffffffff..",
+"..dddddddd..",
+".dddddddddd.",
+".ddDddddDdd.",
+".dddddddddd.",
+".dddddddddd.",
+"..dddddddd..",
+"..dd....dd..",
+"..ss....ss..",
+"..ss....ss..",
+"..ss....ss.."],YUNA_P);
+const YUNA_B=mkSprite([
+"...bbbbbb...",
+"..bbbbbbbb..",
+"..bbffffbb..",
+"..bfeffefb..",
+"...ffffff...",
+"..ffffffff..",
+"..dddddddd..",
+".dddddddddd.",
+".ddDddddDdd.",
+".dddddddddd.",
+".dddddddddd.",
+"..dddddddd..",
+"...dd..dd...",
+"...ss..ss...",
+"...ss..ss...",
+"...ss..ss..."],YUNA_P);
+const DEATH_P={k:'#0d0d14',K:'#1c1c2a',r:'#ff2233',s:'#cdd2dd',b:'#7a0f16'};
+const DEATH_A=mkSprite([
+"....kkkkkk....",
+"...kkkkkkkk...",
+"..kkkkkkkkkk..",
+"..kkKKKKKKkk..",
+"..kkrKKKKrKk..",
+"..kkKKKKKKkk..",
+"...kkkkkkkk...",
+"..kkkkkkkkkk..",
+".kkkkkkkkkkkk.",
+".kkkkkkkkkkkk.",
+".kkKkkkkkkKkk.",
+".kkkkkkkkkkkk.",
+".kkkkkkkkkkkk.",
+"..kkkkkkkkkk..",
+"..kkkkkkkkkk..",
+"..kkkkkkkkkk..",
+"..kkkkkkkkkk..",
+"..kkkkkkkkkk..",
+"..kkkkkkkkkk..",
+"..kkkkkkkkkk..",
+"..kkk....kkk..",
+"..kkk....kkk..",
+"..kkk....kkk..",
+"..bbb....bbb.."],DEATH_P);
+const VILLAGER_P=(skin,hair,cloth,clothD)=>({f:skin,h:hair,H:hair,c:cloth,C:clothD,e:'#2a2a3a',b:'#5a422e',w:'#e8e6f0'});
+function villager(hair,cloth,clothD,hairD){
+  const p=VILLAGER_P('#ffd9b0',hair,cloth,clothD);
+  return mkSprite([
+"...hhhhhh...",
+"..hhhhhhhh..",
+"..hffffhh...",
+"..hfeffefh..",
+"...ffffff...",
+"..ffffffff..",
+"..cccccccc..",
+".cccccccccc.",
+".cCCccccCCc.",
+".cccccccccc.",
+".cccccccccc.",
+"..cccccccc..",
+"..cc....cc..",
+"..cc....cc..",
+"..bb....bb..",
+"..bb....bb.."],p);
+}
+const NPC_ELDER=villager('#cfcfd6','#7a6a52','#5a4a68');
+const NPC_WOMAN=villager('#a05a2e','#c96a8a','#a05070');
+const NPC_BOY=mkSprite([
+"..hhhhhh..",
+".hhhhhhhh.",
+".hffffhh..",
+".hfeffefh.",
+"..ffffff..",
+"..cccccc..",
+".cccccccc.",
+".cccccccc.",
+"..cccccc..",
+"..cc..cc..",
+"..bb..bb..",
+"..bb..bb.."],{h:'#6a4a2a',f:'#ffd9b0',e:'#2a2a3a',c:'#c9a04a',b:'#5a422e'});
+const NPC_HERMIT=villager('#9a9aa4','#4a5a3a','#3a4a2e');
+const NPC_SPIRIT=mkSprite([
+"....pppp....",
+"...pppppp...",
+"...pffffp...",
+"...peffef...",
+"....pppp....",
+"...pppppp...",
+"..pppppppp..",
+".pppppppppp.",
+".pPppppppPp.",
+".pppppppppp.",
+"..pppppppp..",
+"...pppppp...",
+"....p..p....",
+"....p..p....",
+".....p......"],{p:'#7ec9e8',P:'#4a9ac9',f:'#dff4ff',e:'#1a3a5a'});
+const PRIEST=villager('#d8d8dd','#e8e8f0','#c9c9d8');
+const SLIME_P={g:'#5ec95e',G:'#3a9a3a',e:'#123312'};
+const SLIME_A=mkSprite([
+"....gggg....",
+"..gggggggg..",
+".gggggggggg.",
+".ggGGGGGGgg.",
+"gggGGeGeGGgg",
+"gggggggggggg",
+"gggggggggggg",
+".GGGGGGGGGG.",
+".GGGGGGGGGG."],SLIME_P);
+const SLIME_B=mkSprite([
+"............",
+"....gggg....",
+"..gggggggg..",
+".gggggggggg.",
+".ggGGGGGGgg.",
+"gggGGeGeGGgg",
+"gggggggggggg",
+"gggggggggggg",
+"GGGGGGGGGGGG"],SLIME_P);
+const BAT_A=mkSprite([
+"w..........w",
+"ww...kk...ww",
+"wwwwkkkkwwww",
+".wwkkkkkkww.",
+"..wkeeeekw..",
+"....kkkk....",
+"....k..k...."],{w:'#4a3a5a',k:'#2a1a3a',e:'#ff5555'});
+const BAT_B=mkSprite([
+"............",
+"............",
+".....kk.....",
+".wwwkkkkwww.",
+"wwwwkeekwwww",
+"ww..kkkk..ww",
+"w....kk....w"],{w:'#4a3a5a',k:'#2a1a3a',e:'#ff5555'});
+const WOLF_A=mkSprite([
+"kk..............",
+"kkk.........kk..",
+".kkkk.......kkk.",
+".kkeekkkkkkkkkk.",
+".kkeekkkkkkkkkkk",
+"..kkkkkkkkkkkkkk",
+"..kkkkkkkkkkkkkk",
+"...kkkkkkkkkkkk.",
+"...kk..kk..kk...",
+"...kk..kk..kk..."],{k:'#6a6a78',e:'#ff4444'});
+const WOLF_B=mkSprite([
+"kk..............",
+"kkk.........kk..",
+".kkkk.......kkk.",
+".kkeekkkkkkkkkk.",
+".kkeekkkkkkkkkkk",
+"..kkkkkkkkkkkkkk",
+"..kkkkkkkkkkkkkk",
+"...kkkkkkkkkkkk.",
+"....kk.kk.kk....",
+"....kk.kk.kk...."],{k:'#6a6a78',e:'#ff4444'});
+const GOLEM=mkSprite([
+"..ssssssssssss..",
+".ssssssssssssss.",
+".ssEEEssssEEEss.",
+".ssEEEssssEEEss.",
+".ssssssssssssss.",
+"ssssssssssssssss",
+"ssssSSSSSSSSssss",
+"ssssSSSSSSSSssss",
+"ssssssssssssssss",
+"ssssssssssssssss",
+".ssssssssssssss.",
+".ssssssssssssss.",
+".ssss......ssss.",
+".ssss......ssss.",
+".ssss......ssss.",
+".dddd......dddd."],{s:'#8a8a96',S:'#6a6a78',E:'#ffb43a',d:'#5a5a66'});
+const WRAITH_A=mkSprite([
+"....pppp....",
+"...pppppp...",
+"...peeeep...",
+"...pppppp...",
+"..pppppppp..",
+".pppppppppp.",
+".pppppppppp.",
+".pppppppppp.",
+"..pppppppp..",
+"..pppppppp..",
+"...pppppp...",
+"...p.pp.p...",
+"....p..p...."],{p:'#7a5aa0',e:'#ffdd55'});
+const WRAITH_B=mkSprite([
+"............",
+"....pppp....",
+"...pppppp...",
+"...peeeep...",
+"...pppppp...",
+"..pppppppp..",
+".pppppppppp.",
+".pppppppppp.",
+".pppppppppp.",
+"..pppppppp..",
+"..pppppppp..",
+"...pppppp...",
+"....pppp...."],{p:'#7a5aa0',e:'#ffdd55'});
+const BOLT=mkSprite(["..y..",".yYy.","yWWWy",".yYy.","..y.."],{y:'#ffd75e',Y:'#fff4b0',W:'#ffffff'});
+const EBOLT=mkSprite(["..r..",".rRr.","rRRRr",".rRr.","..r.."],{r:'#ff3344',R:'#ff8866'});
+/* ------- фон: рисуемые слои ------- */
+function grad(c1,c2){
+  const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,c1);g.addColorStop(1,c2);return g;
+}
+function drawStars(t,cam){
+  for(let i=0;i<90;i++){
+    const sx=(i*137.5)%1600-cam*0.05,sy=(i*61)%300;
+    const x=((sx%1600)+1600)%1600-300;
+    if(x<-20||x>W+20)continue;
+    const tw=.4+.6*Math.abs(Math.sin(t*2+i));
+    ctx.fillStyle='rgba(255,255,255,'+(tw*.9)+')';
+    ctx.fillRect(x,sy,i%7===0?2:1,i%7===0?2:1);
+  }
+}
+function drawMoon(x,y,r,color,glow){
+  ctx.save();
+  ctx.shadowColor=glow;ctx.shadowBlur=30;
+  ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill();
+  ctx.shadowBlur=0;ctx.fillStyle='rgba(0,0,0,.18)';
+  ctx.beginPath();ctx.arc(x-r*.3,y-r*.2,r*.25,0,7);ctx.fill();
+  ctx.beginPath();ctx.arc(x+r*.2,y+r*.3,r*.15,0,7);ctx.fill();
+  ctx.restore();
+}
+function mountains(cx,c1,c2,base,amp,seed){
+  ctx.fillStyle=c2;ctx.beginPath();ctx.moveTo(-50,H);
+  for(let i=0;i<=20;i++){
+    const px=i*(W+100)/20-50;
+    const ph=Math.sin(i*1.7+seed)*amp+Math.sin(i*.6+seed*2)*amp*.6;
+    ctx.lineTo(px-cx*.15,base-ph);
+  }
+  ctx.lineTo(W+50,H);ctx.closePath();ctx.fill();
+}
+function treeLine(cx,color,base,seed,dark){
+  ctx.fillStyle=color;
+  for(let i=0;i<14;i++){
+    const tx=i*140-((cx*.5)%140)-100;
+    const th=60+((i*53+seed)%40);
+    const bx=tx+((i*97+seed)%60);
+    ctx.beginPath();
+    ctx.moveTo(bx-26,base);ctx.lineTo(bx,base-th);ctx.lineTo(bx+26,base);ctx.closePath();ctx.fill();
+  }
+}
+/* ------- сущности ------- */
+const GRAV=.55,GROUND=470;
+let player,yuna,monsters,bolts,ebolts,parts,camX,world,sceneI,mode,tGlobal=0;
+let cutscene=null,titleT=0,chapterCard=null,shake=0,whiteout=0,rage=0,endingT=0;
+let keys={L:false,R:false,J:false,A:false},jumpLock=false,atkCd=0,hurtCd=0,dead=false;
+/* диалоги */
+const DLG={
+  prologue:[
+    {w:'n',t:'Крылья... Они оторвались при падении.'},
+    {w:'n',t:'Небеса больше не примут меня. Земля — тоже не встречает.'},
+    {w:'n',t:'Что ж... я сам найду себе путь.'},
+    {w:'n',t:'Я буду странником. Приключенцем.'}],
+  village1:[
+    {w:'elder',t:'Кто ты? У тебя нет крыльев, но в глазах — небо.'},
+    {w:'elder',t:'Падшие не ходят по нашей земле. Уходи, чужак.'},
+    {w:'n',t:'Я не выбирал падать...'},
+    {w:'elder',t:'А мы не выбирали тебя встречать. Иди.'}],
+  village2:[
+    {w:'woman',t:'Держись от наших домов, крылатый. Или... тому, что было крылатым.'},
+    {w:'n',t:'Даже здесь я чужой.'}],
+  village3:[
+    {w:'boy',t:'Ты... настоящий ангел? Мама сказала не говорить с тобой...'},
+    {w:'boy',t:'Но ты не страшный. Прости, что они так с тобой.'},
+    {w:'n',t:'Спасибо, малыш. Ты первый, кто не прогнал меня.'}],
+  afterVillage:[
+    {w:'n',t:'Небеса отреклись от меня. Теперь и земля.'},
+    {w:'n',t:'Тогда пойду дальше. Мир велик — и в нём есть что-то для меня.'}],
+  forest1:[
+    {w:'hermit',t:'Стой, странник. В лесу неспокойно — твари чуют твою силу.'},
+    {w:'hermit',t:'Но эта сила им не по зубам. Ты ангел, даже без крыльев.'},
+    {w:'n',t:'Откуда вы знаете?'},
+    {w:'hermit',t:'Я стар, но глаза мои видят больше, чем у молодых. Иди с миром. И береги эту силу.'}],
+  forest2:[
+    {w:'n',t:'Сила без цели — как свет без солнца. Найду ли я цель?'}],
+  cave1:[
+    {w:'spirit',t:'Ангел без крыльев... Я слышу эхо небес в твоём сердце.'},
+    {w:'spirit',t:'Небо звенит в тебе, как колокол. Но эхо — не голос.'},
+    {w:'n',t:'Что ты имеешь в виду?'},
+    {w:'spirit',t:'Впереди горы. За ними — долина, где рассвет не гаснет. Там ты найдёшь ответ. Или вопрос.'}],
+  valley:[
+    {w:'yuna',t:'Ты дрался один против всех этих тварей?.. Ты не боишься?'},
+    {w:'n',t:'Страх — для тех, кому есть что терять.'},
+    {w:'yuna',t:'Значит, тебе нужен кто-то, кого терять.'},
+    {w:'yuna',t:'Меня зовут Юна. Возьму котомку — и пойдём вместе.'},
+    {w:'n',t:'...Идём.'}],
+  valley2:[
+    {w:'yuna',t:'Знаешь, ты не такой, как о вас говорят. Не холодный.'},
+    {w:'n',t:'Я был холодным, пока не встретил тепло.'},
+    {w:'yuna',t:'Ох... ладно, пошли, романтик.'}],
+  wedding:[
+    {w:'priest',t:'Ангел, упавший с неба, и девушка, что приняла его. В веках не было такой пары.'},
+    {w:'priest',t:'Отныне вы — одно. Идите же, пусть путь ваш будет долог.'},
+    {w:'yuna',t:'Ник... я никогда не видела тебя таким счастливым.'},
+    {w:'n',t:'Впервые я рад, что упал.'}],
+  mount1:[
+    {w:'yuna',t:'Никогда не видела таких гор. А ты — с неба — ведь видел всё?'},
+    {w:'n',t:'С неба видно лишь то, что внизу. С землёй всё иначе.'},
+    {w:'yuna',t:'Что именно?'},
+    {w:'n',t:'С землёй видны люди. И она делает их важными.'}],
+  mount2:[
+    {w:'yuna',t:'Обещай, что путешествие не закончится. Никогда.'},
+    {w:'n',t:'Обещаю. Мир велик — и мы увидим его весь.'}],
+  mount3:[
+    {w:'yuna',t:'Ник... что-то не так. Воздух стал тяжёлым.'},
+    {w:'n',t:'Стой за мной. Что бы это ни было — я держу тебя.'}],
+  deathMeet:[
+    {w:'death',t:'Ангел... Я ждала тебя очень, очень долго.'},
+    {w:'n',t:'Кто ты?'},
+    {w:'death',t:'Я — конец всех дорог. Коса моя пила кровь царей и пахаря alike.'},
+    {w:'death',t:'И твоя дорога кончается здесь.'}],
+  yunaDeath:[
+    {w:'n',t:'ЮНА!!! НЕТ!!!'},
+    {w:'n',t:'НЕ ТРОГАЙ ЕЁ... НЕ СМЕЙ...'},
+    {w:'death',t:'Такова моя природа, ангел. Всё, что живёт —'},
+    {w:'n',t:'ЗАМОЛЧИ.'}],
+  rageText:[
+    {w:'none',t:'В нём не осталось ангела.'},
+    {w:'none',t:'Осталась только ярость.'}],
+  epilogue:[
+    {w:'none',t:'Когда свет погас, Ник увидел мир, который создал сам.'},
+    {w:'none',t:'Монстров и людей. Друзей и врагов. Всё, что дышало.'},
+    {w:'none',t:'Он убил всех на Земле.'},
+    {w:'n',t:'Юна... прости меня.'},
+    {w:'n',t:'Я искал своё место в мире — и стал миром без места для кого-либо.'}],
+};
+/* ------- сцены ------- */
+const THEMES={
+  sky:{top:'#0b1030',bot:'#2a3a6a',ground:'#3a4a6a',ground2:'#2a3550'},
+  village:{top:'#7a9ad8',bot:'#e8c98a',ground:'#7a6a4a',ground2:'#5a4a34'},
+  forest:{top:'#1a2a3a',bot:'#3a5a4a',ground:'#3a5a3a',ground2:'#243a24'},
+  cave:{top:'#0a0a14',bot:'#181828',ground:'#4a4452',ground2:'#332e3a'},
+  valley:{top:'#4a7ec9',bot:'#ffd9a0',ground:'#5a9a4a',ground2:'#3a7a34'},
+  wedding:{top:'#7a9ad8',bot:'#ffd0e0',ground:'#7a6a4a',ground2:'#5a4a34'},
+  mount:{top:'#2a3a5a',bot:'#c9d8e8',ground:'#c9d0dc',ground2:'#9aa4b4'},
+  blood:{top:'#2a0508',bot:'#7a0f14',ground:'#4a2020',ground2:'#2a1010'},
+  dead:{top:'#3a3a3e',bot:'#5a5a5e',ground:'#4a4a4e',ground2:'#333336'},
+};
+const SCENES=[
+  {id:'sky',name:'Пролог — Падение с небес',len:900,theme:'sky',yuna:false,
+    mons:[],npcs:[],
+    triggers:[{x:650,id:'prologue'}]},
+  {id:'village',name:'Глава I — Пепельная деревня',len:2200,theme:'village',yuna:false,
+    mons:[['slime',1100],['slime',1400],['slime',1750]],
+    npcs:[{x:400,spr:'elder',id:'village1'},{x:800,spr:'woman',id:'village2'},{x:1900,spr:'boy',id:'village3'}],
+    triggers:[{x:2100,id:'afterVillage'}]},
+  {id:'forest',name:'Глава II — Тёмный лес',len:2800,theme:'forest',yuna:false,
+    mons:[['slime',700],['bat',900],['slime',1200],['bat',1500],['wolf',1800],['bat',2000],['slime',2300],['wolf',2500]],
+    npcs:[{x:400,spr:'hermit',id:'forest1'}],
+    triggers:[{x:2650,id:'forest2'}]},
+  {id:'cave',name:'Глава III — Пещеры эха',len:2800,theme:'cave',yuna:false,
+    mons:[['bat',600],['slime',900],['bat',1200],['golem',1600],['bat',1900],['wraith',2200],['golemBig',2400]],
+    npcs:[{x:400,spr:'spirit',id:'cave1'}],
+    triggers:[]},
+  {id:'valley',name:'Глава IV — Долина рассвета',len:1600,theme:'valley',yuna:false,
+    mons:[['slime',700],['slime',950],['bat',1250]],
+    npcs:[],
+    triggers:[{x:420,id:'valley'},{x:1300,id:'valley2'}],
+    onEnd:'wedding'},
+  {id:'wedding',name:'Глава V — Свадьба',len:1000,theme:'wedding',yuna:false,
+    mons:[],npcs:[{x:600,spr:'priest',id:'wedding'}],
+    triggers:[{x:900,id:'goMount'}]},
+  {id:'mount',name:'Глава VI — Снежные горы',len:3200,theme:'mount',yuna:true,
+    mons:[['wolf',800],['wolf',1200],['wraith',1500],['wolf',1900],['wraith',2200],['wolf',2500],['wraith',2800]],
+    npcs:[],
+    triggers:[{x:500,id:'mount1'},{x:1700,id:'mount2'},{x:2950,id:'mount3'}]},
+  {id:'blood',name:'Глава VII — Кровавое поле',len:1100,theme:'blood',yuna:true,
+    mons:[],npcs:[],
+    triggers:[{x:350,id:'deathMeet',boss:true}]},
+  {id:'rage',name:'Ярость',len:1100,theme:'blood',yuna:false,mons:[],npcs:[],triggers:[],rage:true},
+  {id:'dead',name:'Эпилог — Серый мир',len:1500,theme:'dead',yuna:false,mons:[],npcs:[],triggers:[{x:800,id:'epilogue'}]},
+];
+/* постройка мира */
+function buildScene(i){
+  const s=SCENES[i];
+  const th=THEMES[s.theme];
+  const w={s,th,len:s.len,platforms:[],monsters:[],npcs:[],triggers:s.triggers.map(t=>({...t,done:false})),decor:[],boss:null,spawnT:0};
+  for(let x=200;x<s.len-200;x+=Math.random()*300+200){
+    if(Math.random()<.5)w.platforms.push({x:x,y:GROUND-70-Math.random()*90,w:90+Math.random()*80,h:16});
+  }
+  for(const m of s.mons)spawnMonster(m[0],m[1]);
+  for(const n of s.npcs)w.npcs.push({x:n.x,spr:n.spr,id:n.id,talked:false});
+  if(s.id==='wedding'||s.id==='village'){
+    for(let x=150;x<s.len;x+=120+Math.random()*180)w.decor.push({x,type:s.id==='wedding'?'tent':'house'});
+  }
+  if(s.theme==='forest'||s.theme==='valley'){
+    for(let x=100;x<s.len;x+=90+Math.random()*140)w.decor.push({x,type:'tree'});
+  }
+  if(s.theme==='cave'){
+    for(let x=100;x<s.len;x+=120+Math.random()*160)w.decor.push({x,type:'stalag'});
+  }
+  if(s.theme==='mount'){
+    for(let x=150;x<s.len;x+=200+Math.random()*220)w.decor.push({x,type:'pine'});
+  }
+  if(s.theme==='dead'){
+    for(let x=150;x<s.len;x+=180+Math.random()*200)w.decor.push({x,type:'cross'});
+    for(let x=300;x<s.len-100;x+=170+Math.random()*260)w.decor.push({x:x,type:'body',r:Math.random()<.5});
+  }
+  if(s.id==='blood'){
+    w.boss={x:s.len-450,y:GROUND-24*3,hp:500,max:500,t:0,phase:0,cd:0,tele:0,dead:false,killedYuna:false};
+    w.lockCam=true;
+  }
+  return w;
+}
+function spawnMonster(type,x){
+  const defs={
+    slime:{hp:20,sp:1.1,w:36,h:27,dmg:10,fly:false},
+    bat:{hp:20,sp:2.2,w:42,h:24,dmg:8,fly:true},
+    wolf:{hp:40,sp:3.4,w:54,h:30,dmg:14,fly:false},
+    golem:{hp:80,sp:1,w:48,h:48,dmg:18,fly:false},
+    golemBig:{hp:200,sp:.8,w:96,h:96,dmg:24,fly:false},
+    wraith:{hp:40,sp:1.6,w:36,h:42,dmg:12,fly:true,shoot:true},
+  };
+  const d=defs[type];
+  monsters.push({type,x,y:d.fly?GROUND-120:GROUND-d.h,hp:d.hp,sp:d.sp,w:d.w,h:d.h,dmg:d.dmg,fly:d.fly,shoot:!!d.shoot,dir:Math.random()<.5?-1:1,t:Math.random()*10,baseY:d.fly?GROUND-120-Math.random()*60:0});
+}
+/* ------- старт ------- */
+function newGame(){
+  sceneI=0;world=buildScene(0);
+  player={x:120,y:100,vx:0,vy:0,onG:false,face:1,hp:100,max:100,anim:0,attackT:0,falling:true};
+  yuna=null;monsters=world.monsters;bolts=[];ebolts=[];parts=[];camX=0;dead=false;rage=0;whiteout=0;shake=0;
+  mode='play';
+  chapterCard={t:0,name:SCENES[0].name};
+  snd(200,.8,'triangle',.06,60);
+}
+/* ------- диалоги ------- */
+function startDialog(id,onEnd){
+  const lines=DLG[id];if(!lines){if(onEnd)onEnd();return;}
+  mode='dialog';
+  cutscene={lines,idx:0,t:0,onEnd:onEnd||null,typer:0};
+}
+function dialogPortrait(w){
+  const map={n:NICK_A,yuna:YUNA_A,death:DEATH_A,elder:NPC_ELDER,woman:NPC_WOMAN,boy:NPC_BOY,hermit:NPC_HERMIT,spirit:NPC_SPIRIT,priest:PRIEST};
+  return map[w]||null;
+}
+const NAMES={n:'Ник',yuna:'Юна',death:'Смерть',elder:'Старейшина',woman:'Женщина',boy:'Мальчик',hermit:'Отшельник',spirit:'Дух пещеры',priest:'Жрец',none:''};
+/* ------- триггеры ------- */
+function fireTrigger(tr){
+  tr.done=true;
+  const boss=!!tr.boss;
+  startDialog(tr.id,()=>{
+    if(tr.id==='valley'&&!yuna){yuna={x:player.x-50,y:GROUND-48,anim:0,face:1};}
+  if(tr.id==='prologue'){world.wingsTorn=true;}
+  if(tr.id==='deathMeet'){
+      world.bossActive=true;
+    }
+    if(tr.id==='epilogue'){mode='ending';endingT=0;}
+    if(tr.id==='goMount'){nextScene();}
+  });
+}
+function nextScene(){
+  sceneI++;
+  if(sceneI>=SCENES.length){mode='ending';endingT=0;return;}
+  const keepX=player.x;
+  world=buildScene(sceneI);
+  player.x=100;player.y=GROUND-48;player.vy=0;player.hp=player.max;
+  monsters=world.monsters;
+  if(SCENES[sceneI].yuna&&yuna)yuna.x=player.x-50,yuna.y=GROUND-48;
+  camX=0;
+  chapterCard={t:0,name:SCENES[sceneI].name};
+  if(SCENES[sceneI].id==='wedding'){yuna={x:player.x-50,y:GROUND-48,anim:0,face:1};}
+  if(SCENES[sceneI].id==='mount'&&!yuna){yuna={x:player.x-50,y:GROUND-48,anim:0,face:1};}
+}
+/* ------- обновление ------- */
+function update(dt){
+  tGlobal+=dt;
+  if(chapterCard){chapterCard.t+=dt;if(chapterCard.t>3)chapterCard=null;}
+  if(mode==='dialog'){
+    cutscene.typer+=dt*40;
+    if((keys.J||keys.A||keys.L||keys.R)&&!jumpLock){jumpLock=true;
+      if(cutscene.typer<cutscene.lines[cutscene.idx].t.length)cutscene.typer=999;
+      else{cutscene.idx++;S_DLG();
+        if(cutscene.idx>=cutscene.lines.length){const cb=cutscene.onEnd;cutscene=null;mode='play';if(cb)cb();}}
+    }
+    if(!keys.J&&!keys.A)jumpLock=false;
+    return;
+  }
+  if(mode==='title'||mode==='ending'){endingT+=dt;return;}
+  if(shake>0)shake-=dt*3;
+  if(whiteout>0)whiteout+=dt*.5;
+  if(rage>0){
+    rage+=dt;
+    if(rage>11){whiteout=Math.min(1,whiteout+.6*dt);}
+    if(whiteout>=1){mode='play';nextSceneTo(9);}
+  }
+  /* игрок */
+  const p=player;
+  if(mode==='play'&&!dead){
+    const spd=rage>0?5:3.2;
+    p.vx=0;
+    if(keys.L){p.vx=-spd;p.face=-1;}
+    if(keys.R){p.vx=spd;p.face=1;}
+    if(keys.J&&!jumpLock&&p.onG){p.vy=-11.5;p.onG=false;jumpLock=true;S_JUMP();
+      for(let i=0;i<6;i++)parts.push({x:p.x,y:p.y+40,vx:(Math.random()-.5)*2,vy:-Math.random()*2,t:.4,c:'#ccc',s:2});}
+    if(!keys.J&&!keys.A)jumpLock=false;
+    if(p.falling){
+      p.vy+=GRAV;p.y+=p.vy*dt*60;
+      if(p.y>=GROUND-48){
+        p.y=GROUND-48;p.vy=0;p.falling=false;
+        shake=1;S_BOOM();
+        startDialog('prologue');
+        for(let i=0;i<40;i++)parts.push({x:p.x+(Math.random()-.5)*200,y:GROUND,vx:(Math.random()-.5)*6,vy:-Math.random()*6,t:.8,c:'#c9c9d8',s:3});
+      }
+    }else{
+      p.vy+=GRAV;p.x+=p.vx*dt*60;p.y+=p.vy*dt*60;
+      if(p.y>=GROUND-48){p.y=GROUND-48;p.vy=0;p.onG=true;}else p.onG=false;
+      for(const pl of world.platforms){
+        if(p.x>pl.x-14&&p.x<pl.x+pl.w+14&&p.vy>=0&&p.y+48>pl.y&&p.y+48-p.vy*dt*60<=pl.y+4){
+          p.y=pl.y-48;p.vy=0;p.onG=true;
+        }
+      }
+      p.x=Math.max(30,Math.min(world.len-30,p.x));
+      p.anim+=Math.abs(p.vx)*dt*.25;
+    }
+    /* атака */
+    if(atkCd>0)atkCd-=dt;
+    if(hurtCd>0)hurtCd-=dt;
+    if(keys.A&&atkCd<=0&&!p.falling){
+      atkCd=rage>0?0:.32;S_SHOOT();
+      const dir=p.face;
+      if(rage>0){
+        S_BOOM();
+        for(const m of monsters){if(Math.abs(m.x-p.x)<300&&m.hp>0)killMonster(m);}
+        if(world.boss&&!world.boss.dead&&Math.abs(world.boss.x-p.x)<320){world.boss.hp-=40;hitFx(world.boss.x,world.boss.y);}
+      }
+      bolts.push({x:p.x+dir*20,y:p.y+22,vx:dir*9,vy:0,t:1.5});
+    }
+  }
+  /* Юна */
+  if(yuna){
+    const tx=p.x-46*p.face;
+    yuna.anim+=dt*8;
+    if(Math.abs(tx-yuna.x)>8){yuna.face=tx>yuna.x?1:-1;yuna.x+=Math.sign(tx-yuna.x)*Math.min(Math.abs(tx-yuna.x),3.4);}
+    yuna.y=GROUND-48;
+  }
+  /* камера */
+  const target=world.lockCam?Math.max(0,Math.min(world.len-W,p.x-W/2)):Math.max(0,Math.min(world.len-W,p.x-W/2));
+  camX+=(target-camX)*Math.min(1,dt*6);
+  /* монстры */
+  for(const m of monsters){
+    if(m.hp<=0)continue;m.t+=dt;
+    if(m.type==='slime'){
+      if(m.t>1.2){m.t=0;m.dir=p.x>m.x?1:(p.x<m.x?-1:m.dir);}
+      m.x+=m.dir*m.sp;
+      m.x=Math.max(30,Math.min(world.len-30,m.x));
+    }else if(m.type==='bat'){
+      m.y=m.baseY+Math.sin(m.t*3)*22;
+      if(Math.abs(p.x-m.x)<260)m.dir=Math.sign(p.x-m.x)||m.dir;
+      m.x+=m.dir*m.sp;m.x=Math.max(30,Math.min(world.len-30,m.x));
+    }else if(m.type==='wolf'){
+      if(Math.abs(p.x-m.x)<420)m.dir=Math.sign(p.x-m.x)||m.dir;
+      m.x+=m.dir*m.sp;m.x=Math.max(30,Math.min(world.len-30,m.x));
+    }else if(m.type==='golem'||m.type==='golemBig'){
+      if(m.t>2){m.t=0;m.dir=p.x>m.x?1:-1;}
+      m.x+=m.dir*m.sp;m.x=Math.max(30,Math.min(world.len-30,m.x));
+      if(m.t>.9&&m.t<1&&Math.abs(p.x-m.x)<160&&mode==='play'&&!dead){hurtPlayer(m.dmg*.5);}
+    }else if(m.type==='wraith'){
+      m.y=m.baseY+Math.sin(m.t*2)*30;
+      if(Math.abs(p.x-m.x)<300)m.dir=Math.sign(p.x-m.x)||m.dir;
+      m.x+=m.dir*m.sp;
+      if(m.shoot&&m.cd===undefined)m.cd=1+Math.random()*2;
+      if(m.shoot){m.cd-=dt;
+        if(m.cd<=0&&Math.abs(p.x-m.x)<340&&mode==='play'&&!dead){m.cd=2.2;
+          const dx=p.x-m.x,dy=(p.y+24)-m.y,d=Math.hypot(dx,dy)||1;
+          ebolts.push({x:m.x,y:m.y+10,vx:dx/d*4.5,vy:dy/d*4.5,t:2});}
+      }
+    }
+    /* урон от касания */
+    if(mode==='play'&&!dead&&!rage&&hurtCd<=0&&Math.abs(p.x-m.x)<m.w/2+14&&p.y+48>m.y&&p.y<m.y+m.h){
+      hurtPlayer(m.dmg);
+    }
+    if(rage>0&&Math.abs(m.x-p.x)<260)killMonster(m);
+  }
+  /* снаряды */
+  for(const b of bolts){
+    b.x+=b.vx*dt*60;b.t-=dt;
+    if(b.t<=0){b.gone=true;continue;}
+    for(const m of monsters){
+      if(m.hp<=0)continue;
+      if(Math.abs(b.x-m.x)<m.w/2+8&&Math.abs(b.y-(m.y+m.h/2))<m.h/2+8){
+        m.hp-=10;b.gone=true;hitFx(m.x,m.y+m.h/2);S_HIT();
+        if(m.hp<=0)killMonster(m);
+        break;
+      }
+    }
+    const bs=world.boss;
+    if(bs&&!bs.dead&&!b.gone&&Math.abs(b.x-bs.x)<40&&Math.abs(b.y-(bs.y+36))<60){
+      bs.hp-=10;b.gone=true;hitFx(bs.x,bs.y+30);S_HIT();
+      if(!bs.killedYuna&&bs.hp<=bs.max*.55){
+        bs.killedYuna=true;
+        yunaDying();
+      }
+    }
+  }
+  bolts=bolts.filter(b=>!b.gone);
+  for(const b of ebolts){
+    b.x+=b.vx*dt*60;b.y+=b.vy*dt*60;b.t-=dt;
+    if(b.t<=0)b.gone=true;
+    if(mode==='play'&&!dead&&!rage&&hurtCd<=0&&Math.abs(b.x-p.x)<20&&Math.abs(b.y-(p.y+24))<26){b.gone=true;hurtPlayer(12);}
+  }
+  ebolts=ebolts.filter(b=>!b.gone);
+  /* частицы */
+  for(const q of parts){q.x+=q.vx*dt*60;q.y+=q.vy*dt*60;q.vy+=.15;q.t-=dt;}
+  parts=parts.filter(q=>q.t>0);
+  /* триггеры */
+  if(mode==='play'&&!dead&&!p.falling){
+    for(const tr of world.triggers){
+      if(!tr.done&&p.x>=tr.x&&p.x<=tr.x+60){fireTrigger(tr);break;}
+    }
+    /* NPC рядом */
+    if(!cutscene)for(const n of world.npcs){
+      if(!n.talked&&Math.abs(p.x-n.x)<40){n.talked=true;startDialog(n.id);}
+    }
+  }
+  /* босс */
+  const bs=world.boss;
+  if(bs&&!bs.dead&&world.bossActive&&!rage&&mode==='play'){
+    bs.t+=dt;bs.cd-=dt;
+    if(bs.cd<=0){
+      bs.cd=1.6+Math.random()*1.2;
+      const acts=['tele','slash','wave','tele'];
+      const a=acts[Math.floor(Math.random()*acts.length)];
+      if(a==='tele'){
+        bs.tele=1;S_KILL();
+        bs.x=Math.max(camX+80,Math.min(camX+W-80,p.x+(Math.random()<.5?-260:260)));
+      }else if(a==='slash'){
+        bs.slash=.4;
+        if(mode==='play'&&!dead&&!rage&&Math.abs(p.x-bs.x)<130&&hurtCd<=0)hurtPlayer(20);
+        snd(90,.3,'sawtooth',.1,40);
+      }else{
+        const dx=p.x-bs.x,dy=(p.y+24)-(bs.y+40),d=Math.hypot(dx,dy)||1;
+        for(let k=-1;k<=1;k++){
+          const ang=Math.atan2(dy,dx)+k*.3;
+          ebolts.push({x:bs.x,y:bs.y+40,vx:Math.cos(ang)*5.5,vy:Math.sin(ang)*5.5,t:2.5,big:true});
+        }
+        snd(220,.3,'sawtooth',.06,80);
+      }
+    }
+    if(bs.tele>0)bs.tele-=dt*2;
+    if(bs.slash>0)bs.slash-=dt*2;
+  }
+  /* Юна погибает — сцена */
+  if(world.yunaDying){
+    world.yunaDyingT=(world.yunaDyingT||0)+dt;
+    if(world.yunaDyingT>2.2&&!world.rageStarted){
+      world.rageStarted=true;
+      startDialog('yunaDeath',()=>{
+        rage=0.01;startDialog('rageText');
+      });
+    }
+  }
+  /* смерть игрока */
+  if(p.hp<=0&&!dead&&!rage){
+    dead=true;
+    setTimeout(()=>{mode='gameover';},900);
+  }
+  /* босс убит яростью */
+  if(rage>0&&bs&&!bs.dead){
+    bs.hp-=dt*120;
+    hitFx(bs.x+Math.random()*40-20,bs.y+30);
+    if(bs.hp<=0){bs.dead=true;S_BOOM();
+      for(let i=0;i<60;i++)parts.push({x:bs.x,y:bs.y+30,vx:(Math.random()-.5)*10,vy:-Math.random()*8,t:1.2,c:i%2?'#7a0f16':'#1c1c2a',s:4});}
+  }
+  /* переход по концу уровня */
+  if(mode==='play'&&!dead&&!p.falling&&!world.lockCam&&p.x>=world.len-60){
+    if(world.s.onEnd)nextScene();else nextScene();
+  }
+}
+function nextSceneTo(i){sceneI=i;yuna=null;world=buildScene(i);player.x=100;player.y=GROUND-48;player.vy=0;monsters=world.monsters;camX=0;whiteout=0;rage=0;chapterCard={t:0,name:SCENES[i].name};dead=false;}
+function hurtPlayer(d){
+  if(rage>0)return;
+  player.hp-=d;hurtCd=1;S_HURT();shake=Math.max(shake,.6);
+  for(let i=0;i<10;i++)parts.push({x:player.x,y:player.y+24,vx:(Math.random()-.5)*6,vy:-Math.random()*4,t:.5,c:'#c53b4e',s:3});
+}
+function killMonster(m){
+  if(m.hp<=0)return;
+  m.hp=0;S_KILL();
+  for(let i=0;i<16;i++)parts.push({x:m.x+m.w/2,y:m.y+m.h/2,vx:(Math.random()-.5)*8,vy:-Math.random()*6,t:.7,c:i%2?'#fff':'#ffd75e',s:3});
+}
+function hitFx(x,y){for(let i=0;i<6;i++)parts.push({x,y,vx:(Math.random()-.5)*4,vy:-Math.random()*4,t:.3,c:'#ffd75e',s:2});}
+function yunaDying(){
+  world.yunaDying=true;world.yunaDyingT=0;
+  S_BOOM();shake=1.2;
+  for(let i=0;i<40;i++)parts.push({x:yuna.x,y:yuna.y+30,vx:(Math.random()-.5)*8,vy:-Math.random()*5,t:.9,c:i%2?'#4a7ec9':'#ff3344',s:3});
+}
+/* ------- отрисовка ------- */
+function px(spr,x,y,sc,flip,ox,oy){
+  sc=sc||3;
+  ctx.save();
+  ctx.translate(Math.round(x-camX+(ox||0)),Math.round(y+(oy||0)));
+  if(flip){ctx.scale(-1,1);ctx.translate(-spr.width*sc,0);}
+  ctx.drawImage(spr,0,0,spr.width*sc,spr.height*sc);
+  ctx.restore();
+}
+function render(){
+  const th=world?world.th:THEMES.sky;
+  ctx.save();
+  if(shake>0)ctx.translate((Math.random()-.5)*shake*10,(Math.random()-.5)*shake*10);
+  /* небо */
+  ctx.fillStyle=grad(th.top,th.bot);ctx.fillRect(-20,-20,W+40,H+40);
+  const theme=world?world.s.theme:'sky';
+  if(theme==='sky'||theme==='valley'||theme==='wedding'){drawStars(tGlobal,camX);
+    if(theme==='valley')drawMoon(W-160,110,34,'#ffe9b0','#ffd75e');
+    if(theme==='wedding')drawMoon(140,100,28,'#ffd0e0','#ff88aa');}
+  if(theme==='blood'){drawMoon(W-170,120,40,'#c9182a','#7a0f14');}
+  if(theme==='mount'||theme==='dead'){drawMoon(W-150,100,30,theme==='dead'?'#8a8a8e':'#e8ecf4','#8898b8');}
+  if(theme!=='cave'){
+    /* облака */
+    ctx.fillStyle=theme==='blood'?'rgba(120,20,25,.5)':'rgba(255,255,255,.18)';
+    for(let i=0;i<6;i++){
+      const cx2=((i*400-tGlobal*12-camX*.2)%(W+400)+W+400)%(W+400)-200;
+      const cy=60+((i*97)%140);
+      ctx.beginPath();ctx.ellipse(cx2,cy,90+i%3*20,20+i%2*8,0,0,7);ctx.fill();
+    }
+    mountains(camX,th.top,theme==='blood'?'#3a0a0e':(theme==='dead'?'#3a3a3e':'#1a1a2e'),GROUND-40,60,sceneI*3);
+    if(theme==='mount'){mountains(camX*1.4,'#9aa4b4','#b4bcc8',GROUND+10,80,7);}
+  }else{
+    /* пещера: сталактиты */
+    ctx.fillStyle='#221e2c';
+    for(let i=0;i<16;i++){
+      const sx=i*70-((camX*.4)%70);
+      ctx.beginPath();ctx.moveTo(sx,0);ctx.lineTo(sx+22,0);ctx.lineTo(sx+11,60+((i*37)%60));ctx.closePath();ctx.fill();
+    }
+    ctx.fillStyle='rgba(126,201,232,.25)';
+    for(let i=0;i<20;i++){const sx=(i*173)%1800-camX*.6,sy=200+((i*89)%220);ctx.fillRect(sx,sy,2,2);}
+  }
+  if(theme==='forest')treeLine(camX,'#1c3020',GROUND+4,sceneI);
+  if(theme==='valley')treeLine(camX,'#2a5a2a',GROUND+4,sceneI+3);
+  if(theme==='dead')treeLine(camX,'#2e2e32',GROUND+4,9);
+  /* декор */
+  if(world)for(const d of world.decor){
+    const dx=d.x-camX;
+    if(dx<-150||dx>W+150)continue;
+    if(d.type==='tree'){
+      ctx.fillStyle='#4a3624';ctx.fillRect(dx-5,GROUND-70,10,70);
+      ctx.fillStyle=theme==='valley'?'#3a8a3a':'#2a4a2a';
+      ctx.beginPath();ctx.arc(dx,GROUND-95,34,0,7);ctx.fill();
+      ctx.beginPath();ctx.arc(dx-18,GROUND-75,24,0,7);ctx.fill();
+      ctx.beginPath();ctx.arc(dx+18,GROUND-75,24,0,7);ctx.fill();
+    }else if(d.type==='pine'){
+      ctx.fillStyle='#4a3624';ctx.fillRect(dx-4,GROUND-40,8,40);
+      ctx.fillStyle='#e8ecf4';
+      for(let k=0;k<3;k++){
+        ctx.beginPath();ctx.moveTo(dx-34+k*6,GROUND-40-k*26);ctx.lineTo(dx,GROUND-70-k*26);ctx.lineTo(dx+34-k*6,GROUND-40-k*26);ctx.closePath();ctx.fill();
+      }
+    }else if(d.type==='house'){
+      ctx.fillStyle='#6a5a42';ctx.fillRect(dx-40,GROUND-90,80,90);
+      ctx.fillStyle='#8a4438';ctx.beginPath();ctx.moveTo(dx-50,GROUND-90);ctx.lineTo(dx,GROUND-130);ctx.lineTo(dx+50,GROUND-90);ctx.closePath();ctx.fill();
+      ctx.fillStyle='#ffd75e';ctx.fillRect(dx-12,GROUND-60,20,22);
+    }else if(d.type==='tent'){
+      ctx.fillStyle='#c9587a';ctx.fillRect(dx-40,GROUND-70,80,70);
+      ctx.fillStyle='#e888aa';ctx.beginPath();ctx.moveTo(dx-50,GROUND-70);ctx.lineTo(dx,GROUND-105);ctx.lineTo(dx+50,GROUND-70);ctx.closePath();ctx.fill();
+      ctx.fillStyle='#ffd0e0';ctx.fillRect(dx-8,GROUND-45,16,24);
+    }else if(d.type==='stalag'){
+      ctx.fillStyle='#5a5462';ctx.beginPath();ctx.moveTo(dx-14,GROUND);ctx.lineTo(dx,GROUND-60);ctx.lineTo(dx+14,GROUND);ctx.closePath();ctx.fill();
+      ctx.beginPath();ctx.moveTo(dx-10,0);ctx.lineTo(dx+10,0);ctx.lineTo(dx,50+((d.x*7)%50));ctx.closePath();ctx.fill();
+    }else if(d.type==='cross'){
+      ctx.fillStyle='#2e2e32';ctx.fillRect(dx-3,GROUND-46,6,46);ctx.fillRect(dx-14,GROUND-36,28,6);
+    }else if(d.type==='body'){
+      ctx.fillStyle='rgba(30,30,34,.9)';
+      ctx.save();ctx.translate(dx,GROUND-4);if(d.r)ctx.scale(-1,1);
+      ctx.fillRect(-14,-6,28,5);ctx.fillRect(10,-14,5,10);ctx.restore();
+    }
+  }
+  /* платформы */
+  if(world)for(const pl of world.platforms){
+    const dx=pl.x-camX;
+    if(dx<-120||dx>W+120)continue;
+    ctx.fillStyle=th.ground2;ctx.fillRect(dx,pl.y,pl.w,pl.h+6);
+    ctx.fillStyle=th.ground;ctx.fillRect(dx,pl.y,pl.w,pl.h);
+  }
+  /* земля */
+  ctx.fillStyle=th.ground2;ctx.fillRect(-20,GROUND+22,W+40,H-GROUND);
+  ctx.fillStyle=th.ground;ctx.fillRect(-20,GROUND,W+40,22);
+  ctx.fillStyle='rgba(0,0,0,.15)';
+  for(let i=0;i<40;i++){const gx=(i*90-camX*.9)% (W+90);ctx.fillRect(gx,GROUND+2,14,2);}
+  /* NPCs */
+  if(world)for(const n of world.npcs){
+    const sprMap={elder:NPC_ELDER,woman:NPC_WOMAN,boy:NPC_BOY,hermit:NPC_HERMIT,spirit:NPC_SPIRIT,priest:PRIEST};
+    const spr=sprMap[n.spr]||NPC_ELDER;
+    const sc=n.spr==='boy'?2.4:3;
+    px(spr,n.x,GROUND-spr.height*sc,sc,player.x<n.x);
+    /* индикатор диалога */
+    if(!n.talked&&Math.abs(player.x-n.x)<160){
+      ctx.fillStyle='#ffd75e';ctx.font='bold 20px monospace';ctx.fillText('!',n.x-camX-4,GROUND-spr.height*sc-14);
+    }
+  }
+  /* монстры */
+  for(const m of monsters){
+    if(m.hp<=0)continue;
+    const dx=m.x-camX;if(dx<-120||dx>W+120)continue;
+    const wob=Math.sin(m.t*6)*2;
+    if(m.type==='slime')px(m.t%0.8<0.4?SLIME_A:SLIME_B,m.x,GROUND-27+wob,3,m.dir<0);
+    else if(m.type==='bat')px(m.t%.3<.15?BAT_A:BAT_B,m.x,m.y,3,m.dir<0);
+    else if(m.type==='wolf')px(m.t%.4<.2?WOLF_A:WOLF_B,m.x,m.y,3,m.dir<0);
+    else if(m.type==='golem')px(GOLEM,m.x,m.y,3,m.dir<0);
+    else if(m.type==='golemBig')px(GOLEM,m.x,m.y,6,m.dir<0);
+    else if(m.type==='wraith')px(m.t%.5<.25?WRAITH_A:WRAITH_B,m.x,m.y,3,m.dir<0);
+    /* hp над головой если ранен */
+    if(m.hp<(m.type==='golemBig'?200:(m.type==='golem'||m.type==='wraith'||m.type==='wolf'?m.type==='wolf'?40:80:20))&&m.damaged!==true){
+      /* bar */
+    }
+  }
+  /* Юна */
+  if(yuna&&!world.yunaDying){
+    px(Math.floor(yuna.anim)%2?YUNA_A:YUNA_B,yuna.x,yuna.y,3,yuna.face<0);
+  }else if(yuna&&world.yunaDying){
+    /* лежащая Юна */
+    ctx.save();ctx.translate(yuna.x-camX,GROUND-10);ctx.rotate(-Math.PI/2);
+    px(YUNA_A,0,-36,3,false,-camX+camX,0);
+    ctx.restore();
+    px(YUNA_A,yuna.x,GROUND-14,3,false,0,0);
+  }
+  /* игрок */
+  if(player&&!(dead&&player.hp<=0&&mode==='gameover')){
+    const spr=player.falling?NICK_JUMP:(player.onG?(Math.floor(player.anim)%2?NICK_B:NICK_A):NICK_JUMP);
+    /* аура ярости */
+    if(rage>0){
+      const g=ctx.createRadialGradient(player.x-camX,player.y+24,10,player.x-camX,player.y+24,200+Math.sin(tGlobal*8)*20);
+      g.addColorStop(0,'rgba(255,40,40,.55)');g.addColorStop(1,'rgba(255,0,0,0)');
+      ctx.fillStyle=g;ctx.fillRect(player.x-camX-260,player.y-220,520,520);
+      if(Math.random()<.5)parts.push({x:player.x+(Math.random()-.5)*60,y:player.y+40,vx:(Math.random()-.5)*3,vy:-3-Math.random()*3,t:.6,c:'#ff3344',s:3});
+    }
+    if(hurtCd>0&&Math.floor(tGlobal*20)%2)ctx.globalAlpha=.4;
+    px(spr,player.x,player.y,3,player.face<0);
+    ctx.globalAlpha=1;
+    /* крылья в прологе */
+    if(theme==='sky'&&!world.wingsTorn){
+      px(NICK_WING,player.x-6,player.y+4,3,player.face<0,0,0);
+    }
+    /* мигание при уроне */
+    if(hurtCd>0&&Math.floor(tGlobal*20)%2)ctx.globalAlpha=.4;
+    px(spr,player.x,player.y,3,player.face<0);
+    ctx.globalAlpha=1;
+  }
+  /* босс */
+  const bs=world&&world.boss;
+  if(bs&&!bs.dead&&world.bossActive){
+    if(bs.tele>0){ctx.globalAlpha=.3;}
+    px(DEATH_A,bs.x,bs.y,3,camX>bs.x);
+    ctx.globalAlpha=1;
+    /* коса */
+    ctx.save();
+    ctx.translate(bs.x-camX+20,bs.y+30);
+    const sw=bs.slash>0?bs.slash*4:0;
+    ctx.rotate(-.5+sw);
+    ctx.strokeStyle='#3a3a42';ctx.lineWidth=5;
+    ctx.beginPath();ctx.moveTo(0,60);ctx.lineTo(0,-70);ctx.stroke();
+    ctx.shadowColor='#ff2233';ctx.shadowBlur=14;
+    ctx.fillStyle='#a01220';
+    ctx.beginPath();ctx.moveTo(0,-70);ctx.quadraticCurveTo(46,-58,54,-30);ctx.quadraticCurveTo(24,-46,0,-52);ctx.closePath();ctx.fill();
+    ctx.restore();
+    /* полоса здоровья босса */
+    ctx.fillStyle='rgba(0,0,0,.5)';ctx.fillRect(W/2-220,26,440,18);
+    ctx.fillStyle='#a01220';ctx.fillRect(W/2-218,28,436*(Math.max(0,bs.hp)/bs.max),14);
+    ctx.fillStyle='#fff';ctx.font='bold 14px monospace';ctx.fillText('СМЕРТЬ',W/2-24,22);
+  }
+  /* снаряды */
+  for(const b of bolts)px(BOLT,b.x-8,b.y-8,3,b.vx<0);
+  for(const b of ebolts)px(EBOLT,b.x-8,b.y-8,b.big?4:3);
+  /* частицы */
+  for(const q of parts){ctx.globalAlpha=Math.max(0,Math.min(1,q.t*2));ctx.fillStyle=q.c;ctx.fillRect(q.x-camX,q.y,q.s,q.s);}
+  ctx.globalAlpha=1;
+  /* атмосферные частицы по теме */
+  if(theme==='mount'){ctx.fillStyle='rgba(255,255,255,.8)';
+    for(let i=0;i<40;i++){const sx=(i*151+((tGlobal*30)%1200))%(W+60)-30,sy=(i*97+tGlobal*40)%H;ctx.fillRect(sx,sy,2,2);}}
+  if(theme==='wedding'){ctx.fillStyle='rgba(255,180,210,.9)';
+    for(let i=0;i<26;i++){const sx=(i*211+tGlobal*20)%(W+40)-20,sy=(i*83+tGlobal*50)%(H+40)-20;ctx.fillRect(sx,sy,3,3);}}
+  if(theme==='blood'&&rage>0){ctx.fillStyle='rgba(255,60,40,.5)';
+    for(let i=0;i<50;i++){const sx=(i*137+((tGlobal*60)%1500))%(W+40)-20,sy=(i*89+tGlobal*90)%(H+40)-20;ctx.fillRect(sx,sy,2,2);}}
+  if(theme==='dead'){ctx.fillStyle='rgba(160,160,165,.6)';
+    for(let i=0;i<36;i++){const sx=(i*173+((tGlobal*16)%1300))%(W+40)-20,sy=(i*67+tGlobal*26)%(H+40)-20;ctx.fillRect(sx,sy,2,2);}}
+  /* красная виньетка ярости */
+  if(rage>0){
+    const g2=ctx.createRadialGradient(W/2,H/2,H*.3,W/2,H/2,H*.85);
+    g2.addColorStop(0,'rgba(120,0,0,0)');g2.addColorStop(1,'rgba(120,0,0,.55)');
+    ctx.fillStyle=g2;ctx.fillRect(0,0,W,H);
+  }
+  ctx.restore();
+  /* HUD */
+  if(world&&mode==='play'){
+    /* сердца */
+    const hearts=Math.ceil(player.hp/20);
+    for(let i=0;i<5;i++){
+      ctx.fillStyle=i<hearts?'#ff4455':'rgba(255,255,255,.18)';
+      drawHeart(24+i*26,24,9);
+    }
+    /* глава */
+    if(chapterCard){
+      const a=chapterCard.t<.5?chapterCard.t*2:(chapterCard.t>2.4?(3-chapterCard.t)*2.5:1);
+      ctx.globalAlpha=Math.max(0,Math.min(1,a));
+      ctx.fillStyle='rgba(0,0,0,.6)';ctx.fillRect(0,H/2-46,W,92);
+      ctx.fillStyle='#ffd75e';ctx.font='bold 34px monospace';ctx.textAlign='center';
+      ctx.fillText(chapterCard.name,W/2,H/2+12);
+      ctx.textAlign='left';ctx.globalAlpha=1;
+    }
+  }
+  /* диалог */
+  if(mode==='dialog'&&cutscene){
+    const line=cutscene.lines[cutscene.idx];
+    ctx.fillStyle='rgba(8,8,16,.88)';ctx.fillRect(40,H-160,W-80,140);
+    ctx.strokeStyle='rgba(255,215,94,.7)';ctx.lineWidth=2;ctx.strokeRect(40,H-160,W-80,140);
+    const port=dialogPortrait(line.w);
+    if(port){
+      ctx.fillStyle='rgba(255,255,255,.08)';ctx.fillRect(56,H-144,90,108);
+      ctx.save();ctx.beginPath();ctx.rect(56,H-144,90,108);ctx.clip();
+      const sc=Math.min(90/port.width,108/port.height);
+      ctx.drawImage(port,56+(90-port.width*sc)/2,H-144, port.width*sc,port.height*sc);
+      ctx.restore();
+    }
+    const tx0=port?168:70;
+    if(line.w!=='none'){ctx.fillStyle='#ffd75e';ctx.font='bold 20px monospace';ctx.fillText(NAMES[line.w]||'',tx0,H-126);}
+    ctx.fillStyle='#f0f0f4';ctx.font='19px monospace';
+    wrapText(line.t.slice(0,Math.floor(cutscene.typer)),tx0,H-98,W-tx0-90,24);
+    if(cutscene.typer>=line.t.length){
+      ctx.fillStyle='rgba(255,255,255,'+(0.5+0.5*Math.sin(tGlobal*6))+')';
+      ctx.font='15px monospace';ctx.fillText('▼ далее',W-140,H-36);
+    }
+  }
+  /* тайтл */
+  if(mode==='title'){
+    ctx.fillStyle='rgba(0,0,10,.55)';ctx.fillRect(0,0,W,H);
+    drawStars(tGlobal,0);
+    ctx.textAlign='center';
+    ctx.fillStyle='#ffd75e';ctx.font='bold 52px monospace';
+    ctx.fillText('ПАДШИЙ АНГЕЛ',W/2,150);
+    ctx.fillStyle='#c53b4e';ctx.font='bold 26px monospace';
+    ctx.fillText('ПУТЬ ИСКУПЛЕНИЯ',W/2,195);
+    /* Ник на тайтле */
+    px(NICK_A,W/2-18,250,6,false);
+    ctx.fillStyle='#e8e8f0';ctx.font='20px monospace';
+    ctx.fillText('Нажми, чтобы начать',W/2,430+Math.sin(tGlobal*3)*6);
+    ctx.fillStyle='rgba(255,255,255,.55)';ctx.font='14px monospace';
+    ctx.fillText('◀ ▶ — идти   ▲ — прыжок   ✦ — атака света',W/2,470);
+    ctx.textAlign='left';
+  }
+  /* гейм-овер */
+  if(mode==='gameover'){
+    ctx.fillStyle='rgba(0,0,0,.75)';ctx.fillRect(0,0,W,H);
+    ctx.textAlign='center';
+    ctx.fillStyle='#c53b4e';ctx.font='bold 44px monospace';
+    ctx.fillText('НИК ПАЛ...',W/2,H/2-20);
+    ctx.fillStyle='#e8e8f0';ctx.font='20px monospace';
+    ctx.fillText('Тапни, чтобы попробовать снова',W/2,H/2+40+Math.sin(tGlobal*3)*4);
+    ctx.textAlign='left';
+  }
+  /* концовка */
+  if(mode==='ending'){
+    ctx.fillStyle='rgba(0,0,0,'+Math.min(1,endingT)+')';ctx.fillRect(0,0,W,H);
+    ctx.textAlign='center';
+    const lines=['Он убил всех на Земле.','Монстров и людей. Друзей и врагов.','Всё, что дышало.',' ','Он стоял один в сером мире —','у ног Юны.','','КОНЕЦ'];
+    ctx.fillStyle='#c9c9ce';ctx.font='24px monospace';
+    let yy=H/2-lines.length*17+30;
+    for(let i=0;i<lines.length;i++){
+      if(endingT>i*.5+.5){
+        ctx.globalAlpha=Math.min(1,(endingT-(i*.5+.5)));
+        ctx.fillStyle=i===lines.length-1?'#ffd75e':'#c9c9ce';
+        ctx.font=i===lines.length-1?'bold 40px monospace':'24px monospace';
+        ctx.fillText(lines[i],W/2,yy+i*38);
+      }
+    }
+    ctx.globalAlpha=1;
+    if(endingT>7){
+      ctx.fillStyle='rgba(255,255,255,'+(0.5+0.5*Math.sin(tGlobal*3))+')';
+      ctx.font='18px monospace';ctx.fillText('Тапни, чтобы сыграть снова',W/2,H-50);
+    }
+    ctx.textAlign='left';
+  }
+  /* белая вспышка */
+  if(whiteout>0){ctx.fillStyle='rgba(255,255,255,'+Math.min(1,whiteout)+')';ctx.fillRect(0,0,W,H);}
+}
+function drawHeart(x,y,s){
+  ctx.save();ctx.translate(x,y);
+  ctx.beginPath();
+  ctx.moveTo(0,s*.3);
+  ctx.bezierCurveTo(-s,-s*.5,-s*.5,-s*1.1,0,-s*.3);
+  ctx.bezierCurveTo(s*.5,-s*1.1,s,-s*.5,0,s*.3);
+  ctx.fill();ctx.restore();
+}
+function wrapText(txt,x,y,maxW,lh){
+  const words=txt.split(' ');let line='',yy=y;
+  for(const w of words){
+    const test=line?line+' '+w:w;
+    if(ctx.measureText(test).width>maxW){ctx.fillText(line,x,yy);line=w;yy+=lh;}
+    else line=test;
+  }
+  ctx.fillText(line,x,yy);
+}
+/* ------- ввод ------- */
+function bindBtn(id,prop){
+  const el=document.getElementById(id);
+  const on=e=>{e.preventDefault();keys[prop]=true;el.classList.add('on');tapAction(prop);};
+  const off=e=>{e.preventDefault();keys[prop]=false;el.classList.remove('on');};
+  el.addEventListener('touchstart',on,{passive:false});
+  el.addEventListener('touchend',off,{passive:false});
+  el.addEventListener('touchcancel',off,{passive:false});
+  el.addEventListener('mousedown',on);el.addEventListener('mouseup',off);el.addEventListener('mouseleave',off);
+}
+function tapAction(prop){
+  if(mode==='title'){newGame();return;}
+  if(mode==='gameover'){newGame();return;}
+  if(mode==='ending'&&endingT>7){location.reload();return;}
+}
+bindBtn('bl','L');bindBtn('br','R');bindBtn('bj','J');bindBtn('atk','A');
+cv.addEventListener('touchstart',e=>{e.preventDefault();tapAction();},{passive:false});
+cv.addEventListener('mousedown',()=>tapAction());
+addEventListener('keydown',e=>{
+  if(e.repeat)return;
+  if(e.code==='ArrowLeft'||e.code==='KeyA')keys.L=true;
+  if(e.code==='ArrowRight'||e.code==='KeyD')keys.R=true;
+  if(e.code==='ArrowUp'||e.code==='Space'||e.code==='KeyW'){keys.J=true;tapAction('J');}
+  if(e.code==='KeyF'||e.code==='Enter'){keys.A=true;tapAction('A');}
+});
+addEventListener('keyup',e=>{
+  if(e.code==='ArrowLeft'||e.code==='KeyA')keys.L=false;
+  if(e.code==='ArrowRight'||e.code==='KeyD')keys.R=false;
+  if(e.code==='ArrowUp'||e.code==='Space'||e.code==='KeyW')keys.J=false;
+  if(e.code==='KeyF'||e.code==='Enter')keys.A=false;
+});
+/* ------- цикл ------- */
+let last=0;
+world=null;
+function loop(ts){
+  const dt=Math.min(.033,(ts-last)/1000||.016);last=ts;
+  if(world)update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+mode='title';world=buildScene(0);player={x:120,y:100,vx:0,vy:0,onG:false,face:1,hp:100,max:100,anim:0,attackT:0,falling:false};
+monsters=world.monsters;bolts=[];ebolts=[];parts=[];camX=0;
+requestAnimationFrame(loop);
+</script>
+
+<script>
+  // PWA: регистрация service worker (работает только при размещении по https)
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    });
+  }
+</script>
+</body>
+</html>
